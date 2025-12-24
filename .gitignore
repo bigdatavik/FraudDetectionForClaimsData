@@ -68,3 +68,6 @@ Thumbs.db
 config.yaml  # User's actual config with credentials
 .cursorrules
 test_protection.sh
+
+# Personal workflow documentation (contains account-specific info)
+docs/DUAL_REPO_SETUP.md

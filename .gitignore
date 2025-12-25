@@ -71,3 +71,5 @@ test_protection.sh
 
 # Personal workflow documentation (contains account-specific info)
 docs/DUAL_REPO_SETUP.md
+docs/FRAUD_DETECTION_PRD.md
+docs/Industry Demo PRD Template.md

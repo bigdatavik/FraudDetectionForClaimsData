@@ -365,6 +365,21 @@ You should see:
 
 ## 🆘 Troubleshooting
 
+### **Problem: App was manually deleted (State mismatch error)**
+
+**Cause**: Someone deleted the app from Databricks UI but bundle still thinks it exists
+
+**Solution**: Use the automated recovery script
+```bash
+./recovery/recover_deleted_app.sh dev
+```
+
+**Time**: 3-5 minutes (fully automated)
+
+**Details**: See [recovery/RECOVERY.md](recovery/RECOVERY.md) for full recovery guide
+
+---
+
 ### **Problem: App shows "No source code" or "Not yet deployed"**
 
 **Cause**: Bundle creates the app infrastructure but doesn't auto-deploy source code to compute ([per Microsoft docs](https://learn.microsoft.com/en-us/azure/databricks/dev-tools/bundles/apps-tutorial#deploy-the-app-to-the-workspace))
@@ -446,6 +461,183 @@ The setup notebooks check for existing resources and skip creation if they exist
 
 ---
 
+## 🔧 Recovery System
+
+### **App Deleted Manually? No Problem!**
+
+If someone manually deletes the app from Databricks UI, you'll get this error:
+```
+Error: App with name frauddetection-dev does not exist or is deleted.
+```
+
+**One-Command Recovery** (3-5 minutes):
+```bash
+./recovery/recover_deleted_app.sh dev
+```
+
+This automated script:
+1. ✅ Cleans bundle state (local + remote)
+2. ✅ Resets Terraform state
+3. ✅ Creates app fresh (new service principal)
+4. ✅ Grants all permissions
+5. ✅ Deploys source code
+6. ✅ Verifies everything works
+
+**Your data is safe!** Recovery only recreates the app infrastructure. Your catalog, tables, functions, and vector index remain intact.
+
+---
+
+### **New Recovery Tools**
+
+#### `./recovery/recover_deleted_app.sh <env>`
+**Purpose**: Automated recovery from deleted app  
+**Time**: 3-5 minutes  
+**Usage**:
+```bash
+./recovery/recover_deleted_app.sh dev      # Recover dev app
+./recovery/recover_deleted_app.sh staging  # Recover staging app
+./recovery/recover_deleted_app.sh prod     # Recover prod app
+```
+
+#### `./recovery/check_status.sh <env>`
+**Purpose**: Quick health check of entire system  
+**Time**: 5 seconds  
+**Usage**:
+```bash
+./recovery/check_status.sh dev
+```
+
+**Output**:
+```
+✅ App: frauddetection-dev - ACTIVE
+✅ URL: https://...databricksapps.com
+✅ Catalog: fraud_detection_dev
+✅ Tables: 6 tables found
+✅ UC Functions: fraud_classify, fraud_extract_indicators, fraud_generate_explanation
+```
+
+---
+
+### **Why Apps Get Deleted**
+
+Common scenarios:
+- **Manual deletion** - Someone clicks "Delete" in Databricks UI
+- **Permission issues** - App gets removed during permission cleanup
+- **Workspace cleanup** - Accidental deletion during maintenance
+- **Bundle conflicts** - State mismatch after failed deployment
+
+**Prevention**: Always use `./cleanup_all.sh` instead of manual deletion!
+
+---
+
+### **Recovery Process Explained**
+
+**The Problem**:
+```
+Someone deletes app manually
+    ↓
+Bundle still has state reference
+    ↓
+Deploy command: "Check if app exists?"
+    ↓
+Databricks: "App doesn't exist"
+    ↓
+ERROR: State mismatch!
+```
+
+**The Solution**:
+```
+1. Remove .databricks/ (local state)
+2. Remove workspace bundle files (remote state)
+3. Comment out app in databricks.yml
+4. Deploy bundle (resets state)
+5. Restore databricks.yml
+6. Create app with CLI (new service principal)
+7. Grant permissions
+8. Deploy source code
+    ↓
+✅ App is back!
+```
+
+---
+
+### **Manual Recovery Steps**
+
+If the automated script fails, follow these steps:
+
+**Step 1**: Clean all state
+```bash
+rm -rf .databricks/
+databricks workspace delete /Workspace/Users/{your-email}/.bundle/fraud_detection_claims --recursive --profile DEFAULT_azure
+```
+
+**Step 2**: Comment out app section in `databricks.yml` (lines 170-175)
+```yaml
+# apps:
+#   fraud-detection-app:
+#     name: frauddetection-${var.environment}
+```
+
+**Step 3**: Deploy without app
+```bash
+python generate_app_yaml.py dev
+databricks bundle deploy --target dev --profile DEFAULT_azure
+```
+
+**Step 4**: Restore `databricks.yml` (uncomment app section)
+
+**Step 5**: Create app manually
+```bash
+databricks apps create frauddetection-dev \
+  --description "AI-Powered Fraud Detection - dev" \
+  --profile DEFAULT_azure
+```
+
+**Step 6**: Grant permissions and deploy
+```bash
+./grant_permissions.sh dev
+./deploy_app_source.sh dev
+```
+
+---
+
+### **What Gets Preserved**
+
+During recovery, these are **NOT deleted**:
+- ✅ Unity Catalog (`fraud_detection_dev`)
+- ✅ All tables (`claims_data`, `fraud_analysis`, etc.)
+- ✅ UC Functions (`fraud_classify`, `fraud_extract_indicators`, `fraud_generate_explanation`)
+- ✅ Vector Search index
+- ✅ Genie Space
+- ✅ All your data
+
+Only these are **recreated**:
+- ❌ App infrastructure
+- ❌ Service principal (gets new ID)
+- ❌ App permissions (re-granted automatically)
+
+---
+
+### **Quick Reference**
+
+| Situation | Command | Time |
+|-----------|---------|------|
+| App was deleted | `./recovery/recover_deleted_app.sh dev` | 3-5 min |
+| Check system health | `./recovery/check_status.sh dev` | 5 sec |
+| Permissions missing | `./grant_permissions.sh dev` | 10 sec |
+| Need fresh start | `./cleanup_all.sh dev && ./deploy_with_config.sh dev` | 10 min |
+
+---
+
+### **Detailed Documentation**
+
+For more information, see:
+- **[recovery/RECOVERY.md](recovery/RECOVERY.md)** - Complete recovery guide with troubleshooting
+- **[SCRIPTS.md](SCRIPTS.md)** - Reference for all scripts and workflows
+- **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** - Common issues and solutions
+
+---
+
 ## 📁 Project Structure
 
 ```
@@ -454,6 +646,14 @@ FraudDetectionForClaimsData/
 ├── generate_app_yaml.py         # ⭐ Generator script (run this)
 ├── databricks.yml               # Databricks Asset Bundle config
 ├── deploy_with_config.sh        # One-command deployment script
+├── grant_permissions.sh         # Grant service principal permissions
+├── cleanup_all.sh               # Complete cleanup script
+│
+├── recovery/                    # ⭐ NEW: Recovery system
+│   ├── recover_deleted_app.sh   # Automated app recovery
+│   ├── check_status.sh          # System health checker
+│   ├── RECOVERY.md              # Recovery documentation
+│   └── RECOVERY_SYSTEM_SUMMARY.txt
 │
 ├── shared/
 │   └── config.py                # Config loader for notebooks
@@ -490,18 +690,24 @@ FraudDetectionForClaimsData/
 └── docs/
     ├── ARCHITECTURE.md          # System architecture
     ├── DEPLOYMENT.md            # Deployment guide
-    └── TROUBLESHOOTING.md       # Common issues
+    ├── TROUBLESHOOTING.md       # Common issues
+    └── SCRIPTS.md               # ⭐ NEW: Scripts reference
 ```
 
 ---
 
 ## 🎓 Learn More
 
-- **📝 Quick Commands**: See [CHEATSHEET.md](CHEATSHEET.md) - Most common commands
-- **Architecture**: See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Deployment**: See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-- **Troubleshooting**: See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
-- **Versioning**: See [docs/VERSIONING.md](docs/VERSIONING.md) - Automatic notebook version updates
+**Main Documentation:**
+- **📝 Quick Commands**: [CHEATSHEET.md](CHEATSHEET.md) - Most common commands
+- **🔧 Recovery Guide**: [recovery/RECOVERY.md](recovery/RECOVERY.md) - ⭐ NEW: Complete recovery documentation
+- **📜 Scripts Reference**: [SCRIPTS.md](SCRIPTS.md) - ⭐ NEW: All scripts and workflows
+
+**Detailed Guides:**
+- **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - System design and components
+- **Deployment**: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) - Deployment process details
+- **Troubleshooting**: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) - Common issues and solutions
+- **Versioning**: [docs/VERSIONING.md](docs/VERSIONING.md) - Automatic notebook version updates
 - **Demo**: See [DEMO.md](DEMO.md)
 
 ---

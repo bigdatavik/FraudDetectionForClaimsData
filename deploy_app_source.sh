@@ -99,8 +99,23 @@ echo "Current user: $CURRENT_USER"
 echo "Bundle source path: $BUNDLE_SOURCE_PATH"
 echo ""
 
+# Wait for app to be ready (check if there's an active deployment)
+echo "⏳ Checking if app is ready for source code deployment..."
+for i in {1..12}; do
+    APP_STATUS=$(databricks apps get "$APP_NAME" --profile "$PROFILE" --output json 2>/dev/null | python3 -c "import sys, json; data=json.load(sys.stdin); print(data.get('compute_status', {}).get('state', 'UNKNOWN'))" 2>/dev/null || echo "UNKNOWN")
+    
+    if [ "$APP_STATUS" != "DEPLOYING" ]; then
+        echo "✅ App ready for source deployment (status: $APP_STATUS)"
+        break
+    fi
+    
+    echo "  App is still deploying, waiting... ($i/12)"
+    sleep 10
+done
+
 # Deploy app from the bundle workspace path
 # This is the standard pattern per Microsoft documentation
+echo ""
 echo "Deploying app from bundle workspace location..."
 databricks apps deploy "$APP_NAME" --source-code-path "$BUNDLE_SOURCE_PATH" --profile "$PROFILE"
 
